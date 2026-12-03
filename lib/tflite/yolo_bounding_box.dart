@@ -1,73 +1,102 @@
 import 'package:flutter/material.dart';
 import 'package:waste_app/domain/yolo_service_tflite.dart';
+import 'package:waste_app/presentation/theme/app_theme.dart';
 
+/// Draws detection boxes over the photo.
+///
+/// Every box carries a text label, so identity never depends on colour: all
+/// boxes share one high-visibility brand style that reads on any photo.
 class BoundingBoxPainter extends CustomPainter {
+  BoundingBoxPainter(this.predictions, this.imageSize, this.displaySize);
+
   final List<YOLOPrediction> predictions;
   final Size imageSize;
   final Size displaySize;
 
-  BoundingBoxPainter(this.predictions, this.imageSize, this.displaySize);
-
-  // Define a map of class labels to colors
-  final Map<String, Color> labelColors = {
-    'Botol Kaca': Colors.blue,
-    'Botol Plastik': Colors.green,
-    'Galon': Colors.red,
-    'Gelas Plastik': Colors.white,
-    'Kaleng': Colors.amber,
-    'Kantong Plastik': Colors.cyan,
-    'Kantong Semen': Colors.lightBlue,
-    'Kardus': Colors.limeAccent,
-    'Kemasan Plastik': Colors.tealAccent,
-    'Kertas Bekas': Colors.redAccent,
-    'Koran': Colors.purpleAccent,
-    'Pecahan Kaca': Colors.pinkAccent,
-    'Toples Kaca': Colors.indigoAccent,
-    'Tutup Galon': Colors.deepOrangeAccent,
-  };
+  static const _modelInput = 640.0; // YOLO input is a 640×640 resize
 
   @override
   void paint(Canvas canvas, Size size) {
-    final double scaleX = size.width / 640; // 640 is the YOLO model input size
-    final double scaleY = size.height / 640;
+    final scaleX = size.width / _modelInput;
+    final scaleY = size.height / _modelInput;
 
-    for (var prediction in predictions) {
-      final rect = Rect.fromLTWH(
-        prediction.boundingBox[0] * scaleX,
-        prediction.boundingBox[1] * scaleY,
-        prediction.boundingBox[2] * scaleX,
-        prediction.boundingBox[3] * scaleY,
-      );
+    final halo = Paint()
+      ..color = AppColors.brandDark.withValues(alpha: 0.6)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5;
+    final stroke = Paint()
+      ..color = AppColors.cream
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    final chipFill = Paint()..color = AppColors.brandDark;
 
-      // Get the color for the label and bounding box, or use a default color
-      final labelColor = labelColors[prediction.label] ?? Colors.yellow;
+    final rects = [
+      for (final p in predictions)
+        Rect.fromLTWH(
+          p.boundingBox[0] * scaleX,
+          p.boundingBox[1] * scaleY,
+          p.boundingBox[2] * scaleX,
+          p.boundingBox[3] * scaleY,
+        ),
+    ];
 
-      // Draw the bounding box with the color based on the label
-      final paint = Paint()
-        ..color = labelColor // Set the color based on the label
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.0;
-      canvas.drawRect(rect, paint);
+    // Boxes first, so label chips always sit on top of every outline.
+    for (final rect in rects) {
+      final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(8));
+      canvas.drawRRect(rrect, halo);
+      canvas.drawRRect(rrect, stroke);
+    }
 
-      // Draw the label with the corresponding color
-      TextPainter textPainter = TextPainter(
+    final placed = <Rect>[];
+    for (var i = 0; i < predictions.length; i++) {
+      final p = predictions[i];
+      final rect = rects[i];
+      final tp = TextPainter(
         text: TextSpan(
-          text:
-              "${prediction.label} (${(prediction.score * 100).toStringAsFixed(0)}%)",
-          style: TextStyle(
+          text: '${p.label} ${(p.score * 100).round()}%',
+          style: AppText.caption.copyWith(
             color: Colors.white,
-            fontSize: 12,
-            backgroundColor: labelColor, // Use the color based on the label
-            fontWeight: FontWeight.bold,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
           ),
         ),
         textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: size.width - 16);
+
+      final w = tp.width + 16;
+      final h = tp.height + 8;
+      final x = rect.left.clamp(0.0, (size.width - w).clamp(0.0, size.width));
+
+      // Candidates: above the box, inside its top, then stepping down
+      // inside the box until the chip no longer covers another label.
+      final candidates = <double>[
+        rect.top - h - 4,
+        rect.top + 4,
+        for (var k = 1; k <= 4; k++) rect.top + 4 + k * (h + 4),
+      ];
+      var chip =
+          Rect.fromLTWH(x, (rect.top + 4).clamp(0.0, size.height - h), w, h);
+      for (final y in candidates) {
+        if (y < 0 || y + h > size.height) continue;
+        final r = Rect.fromLTWH(x, y, w, h);
+        if (!placed.any((o) => o.overlaps(r))) {
+          chip = r;
+          break;
+        }
+      }
+      placed.add(chip);
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(chip, const Radius.circular(8)),
+        chipFill,
       );
-      textPainter.layout();
-      textPainter.paint(canvas, Offset(rect.left, rect.top - 15));
+      tp.paint(canvas, Offset(chip.left + 8, chip.top + 4));
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+  bool shouldRepaint(covariant BoundingBoxPainter old) =>
+      old.predictions != predictions || old.displaySize != displaySize;
 }

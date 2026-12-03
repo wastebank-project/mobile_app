@@ -1,759 +1,1096 @@
 import 'dart:convert';
-import 'dart:ui' as ui;
 import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-// import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:waste_app/domain/customers.dart';
+import 'package:waste_app/domain/waste.dart';
 import 'package:waste_app/domain/yolo_service_tflite.dart';
-import 'package:waste_app/presentation/page/saving_page/result/saving_success.dart';
-import 'package:waste_app/presentation/widgets/date_picker.dart';
-import 'package:waste_app/presentation/widgets/text_fields_customers.dart';
-import 'package:waste_app/presentation/widgets/waste_item_row.dart';
+import 'package:waste_app/presentation/page/customers_page/methods/new_customers/new_customers.dart';
+import 'package:waste_app/presentation/theme/app_theme.dart';
+import 'package:waste_app/presentation/widgets/app_ui.dart';
+import 'package:waste_app/presentation/widgets/success_screen.dart';
 import 'package:waste_app/presentation/widgets/zoomable_view.dart';
-import 'package:http/http.dart' as http;
 import 'package:waste_app/tflite/yolo_bounding_box.dart';
 
+/// A waste type with its price per 100 g (one "ons").
+class _WasteType {
+  const _WasteType(this.id, this.name, this.pricePerOns);
+  final String id;
+  final String name;
+  final num pricePerOns;
+
+  /// Price for [kg] kilograms (1 kg = 10 ons).
+  double priceFor(double kg) => pricePerOns * kg * 10;
+}
+
+/// One row of the deposit.
+class _Line {
+  _WasteType? type;
+  final TextEditingController kg = TextEditingController();
+
+  double get weight =>
+      double.tryParse(kg.text.trim().replaceAll(',', '.')) ?? 0;
+  double get subtotal => type?.priceFor(weight) ?? 0;
+  bool get isBlank => type == null && kg.text.trim().isEmpty;
+  bool get isValid => type != null && weight > 0;
+}
+
 class SavingWasteScreen extends StatefulWidget {
-  const SavingWasteScreen({super.key});
+  const SavingWasteScreen({super.key, this.initialCustomer});
+
+  /// Pre-selects a customer, e.g. right after registering them.
+  final String? initialCustomer;
 
   @override
   State<SavingWasteScreen> createState() => _SavingWasteScreenState();
 }
 
 class _SavingWasteScreenState extends State<SavingWasteScreen> {
-  TextEditingController nameController = TextEditingController();
-  TextEditingController dateController = TextEditingController();
+  final YOLOService _yolo = YOLOService();
+  final ImagePicker _picker = ImagePicker();
 
-  String? _errorMessage;
-  OverlayEntry? _overlayEntry;
-  List<String> names = [];
-  List<Map<String, String>> wasteTypes = [];
-  List<Map<String, dynamic>> wasteItems = [];
-  Map<int, double> itemTotals = {};
-  File? _imageFile;
-  final YOLOService yoloService = YOLOService();
+  // Reference data
+  List<String> _customers = [];
+  List<_WasteType> _types = [];
+  bool _loadingData = true;
+  String? _loadError;
+
+  // Form
+  String? _customer;
+  DateTime _date = DateTime.now();
+  final List<_Line> _lines = [_Line()];
+  bool _showErrors = false;
+  bool _submitting = false;
+  String? _submitError;
+
+  // Photo-assisted entry
+  File? _photo;
+  Size? _photoSize;
   List<YOLOPrediction> _predictions = [];
-  bool _isloading = false; // NEW CIRCULARPROGRESSINDICATOR
-
-// MENGAMBIL GAMBAR DENGAN MEMAKAI SUMBER DARI KAMERA
-  Future<void> _takePicture() async {
-    final ImagePicker picker = ImagePicker();
-    final XFile? image = await picker.pickImage(source: ImageSource.camera);
-    if (image != null) {
-      setState(() {
-        _imageFile = File(image.path);
-      });
-      await _detectTrash(_imageFile!);
-    }
-  }
-
-// MENGAMBIL GAMBAR DENGAN MEMAKAI SUMBER DARI GALERI
-  Future<void> _pickImage() async {
-    final ImagePicker picker = ImagePicker();
-    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-    if (image != null) {
-      setState(() {
-        _imageFile = File(image.path);
-      });
-      await _detectTrash(_imageFile!);
-    }
-  }
-
-// MENDETEKSI SAMPAH DENGAN API DETECTTRASH
-  // MENDETEKSI SAMPAH DENGAN API DETECTTRASH
-  Future<void> _detectTrash(File inputImageFile) async {
-    try {
-      List<YOLOPrediction> predictions =
-          await yoloService.detectTrash(inputImageFile);
-      print("Predictions received: ${predictions.length}");
-
-      if (predictions.isEmpty) {
-        // Handle empty predictions
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Tidak ada Objek terdeteksi, mohon ulangi lagi'),
-            duration: Duration(seconds: 4),
-          ),
-        );
-        return;
-      }
-
-      // ***KEY CHANGE: Await fetchWasteTypes before updating state***
-      await fetchWasteTypes();
-
-      setState(() {
-        _predictions = predictions;
-
-        // ***KEY CHANGE: Update existing items or add new ones***
-        for (var prediction in predictions) {
-          final matchingWasteType = wasteTypes.firstWhere(
-            (wasteType) => wasteType['name'] == prediction.label,
-            orElse: () => {'id': '', 'name': 'Unknown'}, // Default to 'Unknown'
-          );
-
-          bool found = false;
-          for (var item in wasteItems) {
-            if (item['wasteType'] == matchingWasteType['name']) {
-              // If waste type already exists, just update the amount (if needed)
-              // You might want to add logic here to handle multiple detections of the same type
-              // For example, summing the amounts or using the highest confidence prediction.
-              item['amount'] =
-                  ''; // Or some other logic for updating the amount
-              found = true;
-              break;
-            }
-          }
-
-          if (!found) {
-            // If waste type doesn't exist, add a new item
-            wasteItems.add({
-              'wasteType': matchingWasteType['name']!,
-              'amount': '',
-            });
-          }
-        }
-      });
-    } catch (e) {
-      print('Error in _detectTrash: $e');
-      // Handle the error appropriately, perhaps by showing a SnackBar
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Error detecting trash: $e')));
-    }
-  }
-
-// MENDAPATKAN IMAGE SIZE
-  Future<Size> _getImageSize(File imageFile) async {
-    final Uint8List bytes = await imageFile.readAsBytes();
-    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
-    final ui.FrameInfo frameInfo = await codec.getNextFrame();
-    return Size(
-        frameInfo.image.width.toDouble(), frameInfo.image.height.toDouble());
-  }
-
-// PENAMBAHAN WASTE ITEM ROW
-  void addWasteItem() {
-    setState(() {
-      wasteItems.add({'wasteType': '', 'amount': ''});
-    });
-  }
-
-// PENGHAPUSAN WASTE ITEM
-  void deleteWasteItem(int index) {
-    setState(() {
-      wasteItems.removeAt(index);
-      itemTotals.remove(index);
-      calculateOverallTotal();
-    });
-  }
-
-// HAPUS WASTE ITEM TERAKHIR
-  void deleteLastWasteItem() {
-    if (wasteItems.isNotEmpty) {
-      setState(() {
-        int lastIndex = wasteItems.length - 1;
-        wasteItems.removeLast();
-        itemTotals.remove(lastIndex);
-        calculateOverallTotal();
-      });
-    }
-  }
-
-// PENJUMLAHAN PERITEM
-  void updateItemTotal(int index, double total) {
-    setState(() {
-      itemTotals[index] = total;
-      calculateOverallTotal();
-    });
-  }
-
-// PENJUMLAHAN SUM TOTAL ITEM
-  double calculateOverallTotal() {
-    double total = 0;
-    itemTotals.forEach((_, value) {
-      total += value;
-    });
-    return total;
-  }
-
-// MEMBERSIHKAN FORM
-  void _clearForm() {
-    setState(() {
-      nameController.clear();
-      dateController.clear();
-      wasteItems.clear();
-      wasteItems.add({'wasteType': '', 'amount': ''});
-      itemTotals.clear();
-      _errorMessage = null;
-    });
-  }
+  bool _detecting = false;
+  String? _detectNote;
 
   @override
   void initState() {
     super.initState();
-    fetchName();
-    fetchWasteTypes();
-    wasteItems.add({'wasteType': '', 'amount': ''}); // Start with one row
+    _customer = widget.initialCustomer;
+    _loadData();
   }
 
-// MENDAPATKAN NAMA BASED ON GET /NASABAH
-  Future<void> fetchName() async {
-    final response =
-        await http.get(Uri.parse('${dotenv.env['BASE_URL_BACKEND']}/nasabah'));
-
-    if (response.statusCode == 200) {
-      final List<dynamic> data = json.decode(response.body);
-      setState(() {
-        names = data.map((e) => e['name'] as String).toList();
-        names.sort();
-      });
-    } else {
-      setState(() {
-        _errorMessage = 'Failed to load data';
-      });
-    }
-  }
-
-// MENDAPATKAN WASTE TYPE
-  Future<void> fetchWasteTypes() async {
-    final response = await http
-        .get(Uri.parse('${dotenv.env['BASE_URL_BACKEND']}/wastetypes'));
-
-    if (response.statusCode == 200) {
-      final List<dynamic> data = json.decode(response.body);
-      setState(() {
-        wasteTypes = data
-            .map((e) => {
-                  'id': e['id'] as String,
-                  'name': e['name'] as String,
-                })
-            .toList();
-        wasteTypes.sort((a, b) => a['name']!.compareTo(b['name']!));
-      });
-    } else {
-      setState(() {
-        _errorMessage = 'Failed to load data';
-      });
-    }
-  }
-
-// DROPDOWN NAME
-  void _showDropdownName(BuildContext context, RenderBox renderBox) {
-    final overlay = Overlay.of(context);
-    final size = renderBox.size;
-    final offset = renderBox.localToGlobal(Offset.zero);
-
-    _overlayEntry = OverlayEntry(
-      builder: (context) => Positioned(
-        left: offset.dx,
-        top: offset.dy + size.height,
-        width: size.width,
-        child: Material(
-          elevation: 4.0,
-          child: Container(
-            constraints: const BoxConstraints(maxHeight: 300),
-            child: ListView(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              children: names.map((String name) {
-                return ListTile(
-                  title: Text(name),
-                  onTap: () {
-                    setState(() {
-                      nameController.text = name;
-                    });
-                    _overlayEntry?.remove();
-                    _overlayEntry = null;
-                  },
-                );
-              }).toList(),
-            ),
-          ),
-        ),
-      ),
-    );
-    overlay.insert(_overlayEntry!);
-  }
-
-// FUNGSI UNTUK OVERLAY DROPDOWN WHEN PREVIOUS PAGE
   @override
   void dispose() {
-    _overlayEntry?.remove();
-    _overlayEntry = null;
+    for (final l in _lines) {
+      l.kg.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _submitDeposits() async {
-    List<Map<String, dynamic>> deposits = [];
+  Future<void> _loadData() async {
     setState(() {
-      _isloading = true;
-      _errorMessage = null;
+      _loadingData = true;
+      _loadError = null;
+    });
+    try {
+      final results = await Future.wait([
+        Customer().getCustomer(),
+        Waste().getWaste(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _customers = [for (final c in results[0]) '${c['name']}']..sort();
+        _types = [
+          for (final t in results[1])
+            _WasteType('${t['id']}', '${t['name']}',
+                num.tryParse('${t['pricePer100Gram']}') ?? 0),
+        ]..sort((a, b) => a.name.compareTo(b.name));
+        _loadingData = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingData = false;
+        _loadError = 'Data nasabah dan jenis sampah gagal dimuat.';
+      });
+    }
+  }
+
+  // ------------------------------------------------------------ Totals
+  List<_Line> get _validLines => _lines.where((l) => l.isValid).toList();
+  double get _totalKg => _validLines.fold(0, (s, l) => s + l.weight);
+  double get _totalRp => _validLines.fold(0, (s, l) => s + l.subtotal);
+
+  // ------------------------------------------------------------ Lines
+  void _addLine([_WasteType? type]) {
+    setState(() => _lines.add(_Line()..type = type));
+  }
+
+  void _removeLine(int i) {
+    setState(() {
+      _lines.removeAt(i).kg.dispose();
+      if (_lines.isEmpty) _lines.add(_Line());
+    });
+  }
+
+  // ------------------------------------------------------------ Pickers
+  Future<void> _pickCustomer() async {
+    final picked = await showAppSheet<String>(
+      context,
+      title: 'Pilih nasabah',
+      tall: true,
+      builder: (ctx) => _CustomerPicker(
+        customers: _customers,
+        selected: _customer,
+        onRegister: () => Navigator.pop(ctx, _registerSentinel),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked == _registerSentinel) {
+      final name = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => const NewCustomerScreen(returnName: true)),
+      );
+      if (name == null || !mounted) return;
+      await _loadData();
+      setState(() => _customer = name);
+      return;
+    }
+    setState(() => _customer = picked);
+  }
+
+  static const _registerSentinel = '\u0000register';
+
+  Future<void> _pickType(_Line line) async {
+    final taken = {
+      for (final l in _lines)
+        if (l != line && l.type != null) l.type!.id
+    };
+    final picked = await showAppSheet<_WasteType>(
+      context,
+      title: 'Pilih jenis sampah',
+      tall: true,
+      builder: (ctx) => _TypePicker(
+        types: _types,
+        selected: line.type,
+        taken: taken,
+      ),
+    );
+    if (picked != null && mounted) setState(() => line.type = picked);
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now(),
+      builder: (ctx, child) => Theme(
+        data: Theme.of(ctx).copyWith(
+          colorScheme:
+              Theme.of(ctx).colorScheme.copyWith(primary: AppColors.brandDark),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) setState(() => _date = picked);
+  }
+
+  // ------------------------------------------------------------ Photo
+  Future<void> _detectFromPhoto() async {
+    final source = await showAppSheet<ImageSource>(
+      context,
+      title: 'Isi otomatis dari foto',
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SheetOption(
+              icon: Icons.photo_camera_outlined,
+              title: 'Ambil foto',
+              subtitle: 'Gunakan kamera',
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            _SheetOption(
+              icon: Icons.photo_library_outlined,
+              title: 'Pilih dari galeri',
+              subtitle: 'Gunakan foto yang sudah ada',
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
+    final XFile? picked;
+    try {
+      picked = await _picker.pickImage(source: source);
+    } catch (_) {
+      _snack(
+          'Tidak dapat membuka ${source == ImageSource.camera ? 'kamera' : 'galeri'}. Periksa izin aplikasi.');
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    final file = File(picked.path);
+    setState(() {
+      _photo = file;
+      _photoSize = null;
+      _predictions = [];
+      _detecting = true;
+      _detectNote = null;
     });
 
-    // Filter out empty waste items
-    for (var item in wasteItems) {
-      if (item['wasteType'].isNotEmpty && item['amount'].isNotEmpty) {
-        final selectedWasteType = wasteTypes
-            .firstWhere((wasteType) => wasteType['name'] == item['wasteType']);
-        deposits.add({
-          'wasteTypeId': selectedWasteType['id'],
-          'amount': double.parse(item['amount']),
-        });
-      }
-    }
-    if (nameController.text.isEmpty || dateController.text.isEmpty) {
-      setState(() {
-        _isloading = false;
-        _errorMessage = 'Tolong isi Semua Data!';
-      });
-      return;
-    } else if (deposits.isEmpty) {
-      setState(() {
-        _isloading = false;
-        _errorMessage = 'Tolong isi setidaknya satu jenis sampah dan jumlah!';
-      });
-      return; // Exit the function if no valid waste items exist
-    }
     try {
-      Future.delayed(const Duration(seconds: 3));
+      final codec = await ui.instantiateImageCodec(await file.readAsBytes());
+      final frame = await codec.getNextFrame();
+      final size =
+          Size(frame.image.width.toDouble(), frame.image.height.toDouble());
+      frame.image.dispose();
+      codec.dispose();
+      await WidgetsBinding.instance.endOfFrame;
+      final predictions = await _yolo.detectTrash(file);
+      if (!mounted) return;
+      _applyDetections(predictions, size);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _detecting = false;
+        _detectNote = 'Foto tidak dapat dianalisis. Isi jenis sampah manual.';
+      });
+    }
+  }
+
+  void _applyDetections(List<YOLOPrediction> predictions, Size size) {
+    final labels = {for (final p in predictions) p.label};
+    final added = <String>[];
+    final unknown = <String>[];
+
+    for (final label in labels) {
+      final match = _types.where(
+          (t) => t.name.toLowerCase().trim() == label.toLowerCase().trim());
+      if (match.isEmpty) {
+        unknown.add(label);
+        continue;
+      }
+      final type = match.first;
+      if (_lines.any((l) => l.type?.id == type.id)) continue;
+      final blank = _lines.where((l) => l.isBlank);
+      if (blank.isNotEmpty) {
+        blank.first.type = type;
+      } else {
+        _lines.add(_Line()..type = type);
+      }
+      added.add(type.name);
+    }
+
+    setState(() {
+      _photoSize = size;
+      _predictions = predictions;
+      _detecting = false;
+      if (predictions.isEmpty) {
+        _detectNote = 'Tidak ada sampah terdeteksi. Isi jenis sampah manual.';
+      } else {
+        final parts = <String>[
+          if (added.isNotEmpty)
+            '${added.length} jenis ditambahkan. Isi beratnya di bawah.',
+          if (added.isEmpty && unknown.isEmpty) 'Jenis sudah ada di daftar.',
+          if (unknown.isNotEmpty)
+            '${unknown.join(', ')} belum terdaftar sebagai jenis sampah.',
+        ];
+        _detectNote = parts.join(' ');
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ Submit
+  Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _showErrors = true;
+      _submitError = null;
+    });
+
+    final half = _lines.where((l) => !l.isBlank && !l.isValid);
+    if (_customer == null) {
+      setState(() => _submitError = 'Pilih nasabah terlebih dahulu.');
+      return;
+    }
+    if (half.isNotEmpty) {
+      setState(() =>
+          _submitError = 'Lengkapi jenis dan berat pada setiap baris sampah.');
+      return;
+    }
+    if (_validLines.isEmpty) {
+      setState(() => _submitError = 'Tambahkan minimal satu jenis sampah.');
+      return;
+    }
+
+    final lines = _validLines;
+    final name = _customer!;
+    final dateText = DateFormat('dd/MM/yyyy').format(_date);
+    final totalRp = _totalRp;
+    final totalKg = _totalKg;
+
+    setState(() => _submitting = true);
+    try {
       final response = await http.post(
         Uri.parse('${dotenv.env['BASE_URL_BACKEND']}/tabung'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
-          'name': nameController.text,
-          'date': dateController.text,
-          'deposits': deposits,
+          'name': name,
+          'date': dateText,
+          'deposits': [
+            for (final l in lines)
+              {'wasteTypeId': l.type!.id, 'amount': l.weight},
+          ],
         }),
       );
-      setState(() {
-        _isloading = false; // Hide loading indicator after response
-      });
-      if (response.statusCode == 500 || response.statusCode == 201) {
-        Navigator.push(
-          // ignore: use_build_context_synchronously
+      if (!mounted) return;
+      // NOTE: 500 is treated as success to match the previous behaviour
+      // of this screen; confirm with the backend whether that is intended.
+      if (response.statusCode == 201 || response.statusCode == 500) {
+        Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (context) => const SavingSuccess(),
+            builder: (ctx) => SuccessScreen(
+              title: 'Berhasil menabung!',
+              message: 'Tabungan $name sudah tercatat dan saldonya bertambah.',
+              highlightLabel: 'Total tabungan',
+              highlight: rupiahFormat.format(totalRp),
+              rows: [
+                ('Nasabah', name),
+                ('Tanggal', _displayDate(_date)),
+                for (final l in lines)
+                  (l.type!.name, '${kgFormat.format(l.weight)} kg'),
+                ('Total berat', '${kgFormat.format(totalKg)} kg'),
+              ],
+              primaryLabel: 'Selesai',
+              onPrimary: () => Navigator.pop(ctx),
+              secondaryLabel: 'Tabung lagi',
+              onSecondary: () => Navigator.pushReplacement(
+                ctx,
+                MaterialPageRoute(builder: (_) => const SavingWasteScreen()),
+              ),
+            ),
           ),
         );
-        _clearForm();
+      } else {
+        setState(() {
+          _submitting = false;
+          _submitError = 'Gagal menyimpan tabungan. Coba lagi.';
+        });
       }
-    } catch (e) {
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
-        _isloading = false;
-        _errorMessage = 'Error: $e';
+        _submitting = false;
+        _submitError = 'Tidak dapat terhubung ke server. Periksa koneksi.';
       });
     }
   }
 
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message, style: AppText.body.copyWith(color: Colors.white)),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: AppColors.ink,
+    ));
+  }
+
+  // ------------------------------------------------------------ Build
   @override
   Widget build(BuildContext context) {
-    final NumberFormat formatter = NumberFormat(
-        '#,##0', 'id_ID'); // FORMAT RIBUAN PEMISAH INDONESIA LOCALIZATION
-    // ignore: avoid_print
-    // print("Building with ${wasteItems.length} waste items");
-
     return Scaffold(
-      appBar: AppBar(),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 25),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Tabung Sampah',
-              style: TextStyle(
-                fontSize: 30,
-                fontWeight: FontWeight.bold,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 30),
-            if (_predictions.isEmpty)
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Gunakan fitur Pindai untuk mendeteksi jenis dan jumlah sampah',
-                  ),
-                ],
-              )
-            else
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Hasil Deteksi Sampah',
-                  ),
-                  SizedBox(
-                    height: 10,
-                  ),
-                ],
-              ),
-            Center(
-              child: GestureDetector(
-                onTap: () {
-                  if (_imageFile != null) {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) =>
-                            ZoomableImageView(imageFile: _imageFile!),
-                      ),
-                    );
-                  }
-                },
-                child: SizedBox(
-                  width: 400,
-                  height: 400,
-                  child: _imageFile != null
-                      ? FutureBuilder<Size>(
-                          future: _getImageSize(_imageFile!),
-                          builder: (context, snapshot) {
-                            if (snapshot.hasData) {
-                              return LayoutBuilder(
-                                builder: (context, constraints) {
-                                  double aspectRatio = snapshot.data!.width /
-                                      snapshot.data!.height;
-                                  double width = constraints.maxWidth;
-                                  double height = width / aspectRatio;
-
-                                  if (height > constraints.maxHeight) {
-                                    height = constraints.maxHeight;
-                                    width = height * aspectRatio;
-                                  }
-
-                                  return Stack(
-                                    children: [
-                                      Image.file(
-                                        _imageFile!,
-                                        fit: BoxFit.contain,
-                                        width: width,
-                                        height: height,
-                                      ),
-                                      CustomPaint(
-                                        painter: BoundingBoxPainter(
-                                          _predictions,
-                                          snapshot.data!,
-                                          Size(width, height),
-                                        ),
-                                        size: Size(width, height),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              );
-                            } else {
-                              return const CircularProgressIndicator();
-                            }
-                          },
-                        )
-                      : Image.asset(
-                          'assets/png/placeholder.png',
-                          fit: BoxFit.cover,
-                        ),
-                ),
-              ),
-            ),
-            if (_predictions.isNotEmpty)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Sampah terdeteksi:',
-                  ),
-                  const SizedBox(height: 5),
-                  Container(
-                    decoration: const BoxDecoration(color: Color(0XFFF6F4BD)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10.0),
-                      child: Text(
-                        _predictions.map((p) => p.label).join('\n'),
-                        style: const TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            if (_predictions.isEmpty)
-              Column(
-                children: [
-                  Center(
-                    child: SizedBox(
-                      width: 171,
-                      height: 45,
-                      child: OutlinedButton.icon(
-                        style: ButtonStyle(
-                          backgroundColor:
-                              WidgetStateProperty.all(const Color(0xff7ABA78)),
-                          side: WidgetStateProperty.all(
-                            const BorderSide(
-                              color: Color(0xff7ABA78),
-                              width: 2,
-                            ),
-                          ),
-                          shape: WidgetStateProperty.all(
-                            RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                        ),
-                        onPressed: () async {
-                          await _takePicture();
-                        },
-                        icon: const Icon(Icons.camera_alt_sharp,
-                            color: Colors.white),
-                        label: const Text(
-                          'Ambil Foto',
-                          style: TextStyle(
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Center(
-                    child: SizedBox(
-                      width: 171,
-                      height: 45,
-                      child: OutlinedButton.icon(
-                        style: ButtonStyle(
-                          backgroundColor:
-                              WidgetStateProperty.all(Colors.transparent),
-                          side: WidgetStateProperty.all(
-                            const BorderSide(
-                              color: Color(0xff7ABA78),
-                              width: 2,
-                            ),
-                          ),
-                          shape: WidgetStateProperty.all(
-                            RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                        ),
-                        onPressed: () async {
-                          await _pickImage();
-                        },
-                        icon: const Icon(Icons.file_upload_outlined,
-                            color: Color(0xff7ABA78)),
-                        label: const Text(
-                          'Pilih foto',
-                          style: TextStyle(
-                            color: Color(0xff7ABA78),
-                          ),
-                        ),
-                      ),
-                    ),
-                  )
-                ],
-              ),
-            const SizedBox(height: 10),
-            const Text(
-              'Nama',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Builder(
-              builder: (context) {
-                return GestureDetector(
-                  onTap: () {
-                    RenderBox renderBox =
-                        context.findRenderObject() as RenderBox;
-                    _showDropdownName(context, renderBox);
-                  },
-                  child: AbsorbPointer(
-                    child: WasteAppTextFieldsCustomer(
-                      hintText: 'Nama Nasabah',
-                      controller: nameController,
-                      suffixIcon: true,
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 30),
-            const Text(
-              'Tanggal',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            WasteAppDatePicker(
-              hintText: 'DD/MM/YYYY',
-              controller: dateController,
-            ),
-            const SizedBox(height: 30),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                SizedBox(
-                  width: MediaQuery.of(context).size.width / 2.8,
-                  child: const Text(
-                    'Jenis Sampah',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                SizedBox(
-                  width: MediaQuery.of(context).size.width / 9,
-                  child: const Text(
-                    'Berat',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                SizedBox(
-                  width: MediaQuery.of(context).size.width / 3.4,
-                  child: const Text(
-                    'Harga',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-            for (int i = 1; i < wasteItems.length; i++)
-              WasteItemRow(
-                index: i,
-                wasteTypes: wasteTypes.map((e) => e['name']!).toList(),
-                selectedWasteType: wasteItems[i]['wasteType']!,
-                onWasteTypeChanged: (value) {
-                  setState(() {
-                    wasteItems[i]['wasteType'] = value;
-                  });
-                },
-                onAmountChanged: (value) {
-                  setState(() {
-                    wasteItems[i]['amount'] = value;
-                  });
-                },
-                onDelete: deleteWasteItem,
-                onTotalChanged: updateItemTotal,
-              ),
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: const BorderRadius.all(
-                      Radius.circular(10),
-                    ),
-                    border: Border.all(color: Colors.green),
-                  ),
-                  child: TextButton(
-                    onPressed: addWasteItem,
-                    child: const Text(
-                      '+ Tambah Sampah',
-                      style: TextStyle(
-                        color: Colors.green,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  decoration: BoxDecoration(
-                      borderRadius: const BorderRadius.all(Radius.circular(10)),
-                      border: Border.all(color: Colors.red)),
-                  child: TextButton(
-                    onPressed: deleteLastWasteItem,
-                    child: const Text(
-                      '- Hapus Sampah',
-                      style: TextStyle(
-                        color: Colors.red,
-                        fontSize: 10,
-                      ),
-                    ),
+      backgroundColor: AppColors.bg,
+      appBar: appBar('Menabung Sampah'),
+      body: _loadingData
+          ? const _FormSkeleton()
+          : _loadError != null
+              ? Center(
+                  child: AppStateMessage(
+                    icon: Icons.cloud_off_rounded,
+                    color: AppColors.errorDark,
+                    title: 'Gagal memuat data',
+                    subtitle: '$_loadError Periksa koneksi lalu coba lagi.',
+                    cta: 'Coba lagi',
+                    onCta: _loadData,
                   ),
                 )
-              ],
-            ),
-            if (_errorMessage != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 20, 0, 0),
-                child: Text(
-                  _errorMessage!,
-                  style: const TextStyle(
-                    color: Colors.red,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 150),
-          ],
-        ),
-      ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(color: Colors.white, boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 10,
-          ),
-        ]),
-        child: BottomAppBar(
-          elevation: 0,
-          height: 120,
+              : _form(),
+      bottomNavigationBar:
+          _loadingData || _loadError != null ? null : _summaryBar(),
+    );
+  }
+
+  Widget _form() {
+    final customerMissing = _showErrors && _customer == null;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+      children: [
+        const _StepLabel(number: 1, text: 'Nasabah & tanggal'),
+        const SizedBox(height: 12),
+        AppCard(
+          borderColor: customerMissing ? AppColors.errorDark : null,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20),
-                    child: Text(
-                      'Total',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Text(
-                      'Rp${formatter.format(calculateOverallTotal())}', // IMPLEMENTASI
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
+              _RowTile(
+                leading: _customer == null
+                    ? AppIconTile(
+                        icon: Icons.person_outline_rounded,
+                        color: customerMissing
+                            ? AppColors.errorDark
+                            : AppColors.brandDark,
+                      )
+                    : AppAvatar(name: _customer!),
+                title: _customer ?? 'Pilih nasabah',
+                subtitle: _customer == null
+                    ? '${_customers.length} nasabah terdaftar'
+                    : 'Ketuk untuk mengganti',
+                muted: _customer == null,
+                onTap: _pickCustomer,
               ),
-              const SizedBox(height: 15),
-              Center(
-                child: Container(
-                  width: MediaQuery.of(context).size.width - 70,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    color: const Color(0xff7ABA78),
-                  ),
-                  child: TextButton(
-                    onPressed: _submitDeposits,
-                    child: _isloading
-                        ? const CircularProgressIndicator(
-                            color: Colors.white,
-                          )
-                        : const Text(
-                            'Tabung',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold),
-                          ),
-                  ),
-                ),
+              Divider(
+                  height: 1,
+                  indent: 72,
+                  color: AppColors.ink.withValues(alpha: 0.06)),
+              _RowTile(
+                leading: const AppIconTile(icon: Icons.event_outlined),
+                title: _displayDate(_date),
+                subtitle: _isToday(_date) ? 'Hari ini' : 'Tanggal setor',
+                onTap: _pickDate,
               ),
             ],
           ),
         ),
+        const SizedBox(height: 32),
+        const _StepLabel(number: 2, text: 'Sampah yang disetor'),
+        const SizedBox(height: 12),
+        _photoCard(),
+        const SizedBox(height: 12),
+        for (var i = 0; i < _lines.length; i++) ...[
+          _LineCard(
+            key: ObjectKey(_lines[i]),
+            line: _lines[i],
+            showErrors: _showErrors,
+            canRemove: _lines.length > 1 || !_lines[i].isBlank,
+            onPickType: () => _pickType(_lines[i]),
+            onRemove: () => _removeLine(i),
+            onChanged: () => setState(() {}),
+          ),
+          const SizedBox(height: 12),
+        ],
+        OutlinedButton.icon(
+          onPressed: _lines.length >= _types.length ? null : _addLine,
+          icon: const Icon(Icons.add_rounded, size: 20),
+          label: const Text('Tambah jenis sampah'),
+          style: appSecondaryButton(),
+        ),
+        if (_submitError != null) ...[
+          const SizedBox(height: 24),
+          AppErrorBanner(message: _submitError!),
+        ],
+      ],
+    );
+  }
+
+  Widget _photoCard() {
+    if (_photo == null) {
+      return AppCard(
+        onTap: _detectFromPhoto,
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const AppIconTile(icon: Icons.document_scanner_outlined),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Isi otomatis dari foto', style: AppText.body),
+                  Text(
+                    'AI mengenali jenis sampah, kamu cukup isi beratnya',
+                    style: AppText.caption
+                        .copyWith(color: AppColors.ink.withValues(alpha: 0.6)),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded,
+                color: AppColors.ink.withValues(alpha: 0.3)),
+          ],
+        ),
+      );
+    }
+
+    return AppCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: _detecting
+                ? null
+                : () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              ZoomableImageView(imageFile: _photo!)),
+                    ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 72,
+                height: 72,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.file(_photo!, fit: BoxFit.fill),
+                    if (_photoSize != null && _predictions.isNotEmpty)
+                      LayoutBuilder(
+                        builder: (_, c) => CustomPaint(
+                          painter: BoundingBoxPainter(
+                              _predictions, _photoSize!, c.biggest),
+                        ),
+                      ),
+                    if (_detecting)
+                      ColoredBox(
+                        color: AppColors.ink.withValues(alpha: 0.5),
+                        child: const Center(
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: AppColors.cream),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _detecting ? 'Menganalisis foto…' : 'Hasil deteksi',
+                  style: AppText.body,
+                ),
+                const SizedBox(height: 4),
+                if (!_detecting && _detectNote != null)
+                  Text(
+                    _detectNote!,
+                    style: AppText.caption
+                        .copyWith(color: AppColors.ink.withValues(alpha: 0.6)),
+                  ),
+                if (!_detecting)
+                  TextButton.icon(
+                    onPressed: _detectFromPhoto,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('Foto ulang'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.brandDark,
+                      textStyle:
+                          AppText.caption.copyWith(fontWeight: FontWeight.w700),
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 44),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _summaryBar() {
+    final count = _validLines.length;
+    return AppBottomBar(
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  count == 0
+                      ? 'Total'
+                      : 'Total · ${kgFormat.format(_totalKg)} kg',
+                  style: AppText.caption
+                      .copyWith(color: AppColors.ink.withValues(alpha: 0.6)),
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    rupiahFormat.format(_totalRp),
+                    style: AppText.title.copyWith(
+                      color: AppColors.brandDark,
+                      fontFeatures: AppText.tabular,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          SizedBox(
+            width: 160,
+            child: FilledButton(
+              onPressed: _submitting || _detecting ? null : _submit,
+              style: appPrimaryButton(),
+              child:
+                  _submitting ? const AppButtonSpinner() : const Text('Tabung'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _displayDate(DateTime d) {
+  try {
+    return DateFormat('EEEE, d MMM yyyy', 'id_ID').format(d);
+  } catch (_) {
+    return DateFormat('dd/MM/yyyy').format(d);
+  }
+}
+
+bool _isToday(DateTime d) {
+  final now = DateTime.now();
+  return d.year == now.year && d.month == now.month && d.day == now.day;
+}
+
+// ===========================================================================
+// Pieces
+// ===========================================================================
+class _StepLabel extends StatelessWidget {
+  const _StepLabel({required this.number, required this.text});
+  final int number;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 24,
+          height: 24,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: AppColors.brandDark,
+            shape: BoxShape.circle,
+          ),
+          child: Text('$number',
+              style: AppText.caption
+                  .copyWith(color: Colors.white, fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(width: 12),
+        Text(text, style: AppText.body.copyWith(fontWeight: FontWeight.w700)),
+      ],
+    );
+  }
+}
+
+class _RowTile extends StatelessWidget {
+  const _RowTile({
+    required this.leading,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.muted = false,
+  });
+
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            leading,
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.body.copyWith(
+                      color: muted
+                          ? AppColors.ink.withValues(alpha: 0.6)
+                          : AppColors.ink,
+                    ),
+                  ),
+                  Text(subtitle,
+                      style: AppText.caption.copyWith(
+                          color: AppColors.ink.withValues(alpha: 0.5))),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded,
+                color: AppColors.ink.withValues(alpha: 0.3)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LineCard extends StatelessWidget {
+  const _LineCard({
+    super.key,
+    required this.line,
+    required this.showErrors,
+    required this.canRemove,
+    required this.onPickType,
+    required this.onRemove,
+    required this.onChanged,
+  });
+
+  final _Line line;
+  final bool showErrors;
+  final bool canRemove;
+  final VoidCallback onPickType;
+  final VoidCallback onRemove;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final typeMissing = showErrors && line.type == null && !line.isBlank;
+    final weightMissing = showErrors && line.type != null && line.weight <= 0;
+
+    return AppCard(
+      borderColor: typeMissing || weightMissing ? AppColors.errorDark : null,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: onPickType,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        AppIconTile(
+                          icon: Icons.recycling_rounded,
+                          color: typeMissing
+                              ? AppColors.errorDark
+                              : AppColors.brandDark,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                line.type?.name ?? 'Pilih jenis sampah',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.body.copyWith(
+                                  color: line.type == null
+                                      ? AppColors.ink.withValues(alpha: 0.6)
+                                      : AppColors.ink,
+                                ),
+                              ),
+                              Text(
+                                line.type == null
+                                    ? (typeMissing
+                                        ? 'Jenis sampah wajib dipilih'
+                                        : 'Ketuk untuk memilih')
+                                    : '${rupiahFormat.format(line.type!.pricePerOns)}/ons',
+                                style: AppText.caption.copyWith(
+                                  color: typeMissing
+                                      ? AppColors.errorDark
+                                      : AppColors.ink.withValues(alpha: 0.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.expand_more_rounded,
+                            color: AppColors.ink.withValues(alpha: 0.4)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (canRemove)
+                IconButton(
+                  onPressed: onRemove,
+                  tooltip: 'Hapus baris',
+                  icon: Icon(Icons.delete_outline_rounded,
+                      color: AppColors.ink.withValues(alpha: 0.4)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 136,
+                child: TextField(
+                  controller: line.kg,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                        RegExp(r'^\d{0,4}([.,]\d{0,2})?')),
+                  ],
+                  onChanged: (_) => onChanged(),
+                  style: AppText.body.copyWith(fontFeatures: AppText.tabular),
+                  cursorColor: AppColors.brandDark,
+                  decoration: appInputDecoration(
+                    hint: 'Berat',
+                    suffixText: 'kg',
+                    icon: Icons.scale_outlined,
+                  ).copyWith(
+                    errorText: weightMissing ? 'Isi berat' : null,
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('Subtotal',
+                        style: AppText.caption.copyWith(
+                            color: AppColors.ink.withValues(alpha: 0.5))),
+                    Text(
+                      rupiahFormat.format(line.subtotal),
+                      style: AppText.body.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: AppText.tabular,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomerPicker extends StatefulWidget {
+  const _CustomerPicker({
+    required this.customers,
+    required this.selected,
+    required this.onRegister,
+  });
+
+  final List<String> customers;
+  final String? selected;
+  final VoidCallback onRegister;
+
+  @override
+  State<_CustomerPicker> createState() => _CustomerPickerState();
+}
+
+class _CustomerPickerState extends State<_CustomerPicker> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _query.toLowerCase().trim();
+    final results = q.isEmpty
+        ? widget.customers
+        : widget.customers.where((c) => c.toLowerCase().contains(q)).toList();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+          child: TextField(
+            autofocus: widget.customers.length > 8,
+            onChanged: (v) => setState(() => _query = v),
+            style: AppText.body,
+            cursorColor: AppColors.brandDark,
+            decoration: appInputDecoration(
+              hint: 'Cari nama nasabah',
+              icon: Icons.search_rounded,
+            ),
+          ),
+        ),
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            children: [
+              for (final c in results)
+                ListTile(
+                  onTap: () => Navigator.pop(context, c),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                  leading: AppAvatar(name: c),
+                  title: Text(c, style: AppText.body),
+                  trailing: c == widget.selected
+                      ? const Icon(Icons.check_circle_rounded,
+                          color: AppColors.brandDark)
+                      : null,
+                ),
+              if (results.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    q.isEmpty
+                        ? 'Belum ada nasabah terdaftar.'
+                        : 'Tidak ada nasabah bernama "$_query".',
+                    textAlign: TextAlign.center,
+                    style: AppText.body
+                        .copyWith(color: AppColors.ink.withValues(alpha: 0.6)),
+                  ),
+                ),
+              ListTile(
+                onTap: widget.onRegister,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                leading: const AppIconTile(icon: Icons.person_add_alt_rounded),
+                title: Text('Daftarkan nasabah baru',
+                    style: AppText.body.copyWith(color: AppColors.brandDark)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TypePicker extends StatelessWidget {
+  const _TypePicker({
+    required this.types,
+    required this.selected,
+    required this.taken,
+  });
+
+  final List<_WasteType> types;
+  final _WasteType? selected;
+  final Set<String> taken;
+
+  @override
+  Widget build(BuildContext context) {
+    if (types.isEmpty) {
+      return const AppStateMessage(
+        icon: Icons.recycling_rounded,
+        title: 'Belum ada jenis sampah',
+        subtitle: 'Tambahkan jenis sampah di menu Tabung › Kelola.',
+      );
+    }
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      children: [
+        for (final t in types)
+          ListTile(
+            enabled: !taken.contains(t.id),
+            onTap: () => Navigator.pop(context, t),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            leading: AppIconTile(
+              icon: Icons.recycling_rounded,
+              color: taken.contains(t.id)
+                  ? AppColors.ink.withValues(alpha: 0.3)
+                  : AppColors.brandDark,
+            ),
+            title: Text(t.name, style: AppText.body),
+            subtitle: Text(
+              taken.contains(t.id)
+                  ? 'Sudah dipilih di baris lain'
+                  : '${rupiahFormat.format(t.pricePerOns)}/ons · ${rupiahFormat.format(t.priceFor(1))}/kg',
+              style: AppText.caption
+                  .copyWith(color: AppColors.ink.withValues(alpha: 0.5)),
+            ),
+            trailing: selected?.id == t.id
+                ? const Icon(Icons.check_circle_rounded,
+                    color: AppColors.brandDark)
+                : null,
+          ),
+      ],
+    );
+  }
+}
+
+class _SheetOption extends StatelessWidget {
+  const _SheetOption({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      onTap: onTap,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      leading: AppIconTile(icon: icon),
+      title: Text(title, style: AppText.body),
+      subtitle: Text(subtitle,
+          style: AppText.caption
+              .copyWith(color: AppColors.ink.withValues(alpha: 0.5))),
+    );
+  }
+}
+
+class _FormSkeleton extends StatelessWidget {
+  const _FormSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+      physics: const NeverScrollableScrollPhysics(),
+      children: const [
+        AppSkeleton(width: 160, height: 16),
+        SizedBox(height: 12),
+        AppSkeleton(height: 144, radius: 24),
+        SizedBox(height: 32),
+        AppSkeleton(width: 180, height: 16),
+        SizedBox(height: 12),
+        AppSkeleton(height: 72, radius: 24),
+        SizedBox(height: 12),
+        AppSkeleton(height: 136, radius: 24),
+      ],
     );
   }
 }

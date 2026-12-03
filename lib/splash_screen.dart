@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:waste_app/domain/authentication.dart';
+import 'package:waste_app/domain/network.dart';
 import 'package:waste_app/presentation/page/login_page/login_screen.dart';
 import 'package:waste_app/presentation/page/main_page/main_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,6 +44,14 @@ class _SplashScreenState extends State<SplashScreen>
     String? refreshToken = prefs.getString('refreshToken');
 
     if (accessToken != null && refreshToken != null) {
+      // Offline: keep the cached session instead of logging the user out
+      // because the token refresh failed. Pages show the no-internet dialog
+      // when they try to load data.
+      if (!await hasInternetConnection()) {
+        navigateToMainPage(
+            prefs.getString('username')!, prefs.getString('email')!);
+        return;
+      }
       try {
         accessToken = await _authentication.getAccessToken();
         String username = prefs.getString('username')!;
