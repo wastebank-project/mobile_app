@@ -456,3 +456,108 @@ Future<T?> showAppSheet<T>(
     },
   );
 }
+
+/// Labelled password field with a show/hide toggle.
+class AppPasswordField extends StatefulWidget {
+  const AppPasswordField({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.hint,
+    this.validator,
+    this.onChanged,
+    this.textInputAction,
+    this.autofillHints,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String? hint;
+  final FormFieldValidator<String>? validator;
+  final ValueChanged<String>? onChanged;
+  final TextInputAction? textInputAction;
+  final Iterable<String>? autofillHints;
+
+  @override
+  State<AppPasswordField> createState() => _AppPasswordFieldState();
+}
+
+class _AppPasswordFieldState extends State<AppPasswordField> {
+  bool _visible = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(widget.label,
+            style: AppText.caption
+                .copyWith(color: AppColors.ink.withValues(alpha: 0.7))),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: widget.controller,
+          obscureText: !_visible,
+          enableSuggestions: false,
+          autocorrect: false,
+          validator: widget.validator,
+          onChanged: widget.onChanged,
+          textInputAction: widget.textInputAction,
+          autofillHints: widget.autofillHints,
+          style: AppText.body,
+          cursorColor: AppColors.brandDark,
+          decoration: appInputDecoration(
+            hint: widget.hint,
+            icon: Icons.lock_outline_rounded,
+            suffixIcon: IconButton(
+              tooltip: _visible ? 'Sembunyikan password' : 'Tampilkan password',
+              onPressed: () => setState(() => _visible = !_visible),
+              icon: Icon(
+                _visible
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                color: AppColors.ink.withValues(alpha: 0.5),
+                size: 20,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Neutral info note (e.g. "you will need to sign in again").
+class AppInfoNote extends StatelessWidget {
+  const AppInfoNote({
+    super.key,
+    required this.message,
+    this.icon = Icons.info_outline_rounded,
+  });
+
+  final String message;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.cream.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.brand.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AppColors.brandDark, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(message,
+                style: AppText.caption
+                    .copyWith(color: AppColors.ink.withValues(alpha: 0.8))),
+          ),
+        ],
+      ),
+    );
+  }
+}
