@@ -24,7 +24,7 @@ class _Article {
 const _articles = <_Article>[
   _Article(
     'Jenis Sampah yang Didaur Ulang dan Berpotensi Cuan',
-    'assets/png/saving_bg1.png',
+    'assets/png/saving_bg1.jpg',
     'https://www.linkedin.com/pulse/8-jenis-sampah-yang-bisa-didaur-ulang-dan-berpotensi-cuan-tanuwijaya/',
   ),
   _Article(
@@ -34,12 +34,12 @@ const _articles = <_Article>[
   ),
   _Article(
     'Manfaat Daur Ulang Sampah untuk Lingkungan dan Ekonomi',
-    'assets/png/saving_bg2.png',
+    'assets/png/saving_bg2.jpg',
     'https://radarjogja.jawapos.com/news/653103476/manfaat-daur-ulang-sampah-untuk-lingkungan-dan-ekonomi',
   ),
   _Article(
     '3 Upaya Daur Ulang Sampah Menjadi Barang Layak Jual',
-    'assets/png/saving_bg3.png',
+    'assets/png/saving_bg3.jpg',
     'https://dlh.semarangkota.go.id/3-upaya-daur-ulang-sampah-menjadi-barang-layak-jual/',
   ),
 ];

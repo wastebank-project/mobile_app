@@ -92,7 +92,7 @@ class MoreArticles extends StatelessWidget {
                       padding: const EdgeInsets.all(5.0),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.asset('assets/png/saving_bg4.png'),
+                        child: Image.asset('assets/png/saving_bg4.jpg'),
                       ),
                     ),
                     const Positioned(
@@ -120,7 +120,7 @@ class MoreArticles extends StatelessWidget {
                       padding: const EdgeInsets.all(5.0),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.asset('assets/png/saving_bg1.png'),
+                        child: Image.asset('assets/png/saving_bg1.jpg'),
                       ),
                     ),
                     const Positioned(
@@ -175,7 +175,7 @@ class MoreArticles extends StatelessWidget {
                       padding: const EdgeInsets.all(5.0),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.asset('assets/png/saving_bg3.png'),
+                        child: Image.asset('assets/png/saving_bg3.jpg'),
                       ),
                     ),
                     const Positioned(
@@ -203,7 +203,7 @@ class MoreArticles extends StatelessWidget {
                       padding: const EdgeInsets.all(5.0),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.asset('assets/png/saving_bg5.png'),
+                        child: Image.asset('assets/png/saving_bg5.jpg'),
                       ),
                     ),
                     const Positioned(
@@ -231,7 +231,7 @@ class MoreArticles extends StatelessWidget {
                       padding: const EdgeInsets.all(5.0),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.asset('assets/png/saving_bg2.png'),
+                        child: Image.asset('assets/png/saving_bg2.jpg'),
                       ),
                     ),
                     const Positioned(
@@ -259,7 +259,7 @@ class MoreArticles extends StatelessWidget {
                       padding: const EdgeInsets.all(5.0),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.asset('assets/png/saving_bg6.png'),
+                        child: Image.asset('assets/png/saving_bg6.jpg'),
                       ),
                     ),
                     const Positioned(

@@ -11,10 +11,10 @@ class ImageSlider extends StatefulWidget {
 
 class _ImageSliderState extends State<ImageSlider> {
   final List<String> images = [
-    'assets/png/cibunut1.png',
-    'assets/png/cibunut2.png',
-    'assets/png/cibunut3.png',
-    'assets/png/cibunut4.png',
+    'assets/png/cibunut1.jpg',
+    'assets/png/cibunut2.jpg',
+    'assets/png/cibunut3.jpg',
+    'assets/png/cibunut4.jpg',
   ];
 
   int _currentIndex = 0;

@@ -25,11 +25,11 @@ class AboutScreen extends StatelessWidget {
 
   static const _team = [
     _Member('Faishal Yusuf', 'Mobile Developer', 'Flutter',
-        'assets/png/faishal.png', Icons.phone_android_rounded),
+        'assets/png/faishal.jpg', Icons.phone_android_rounded),
     _Member('Sofviyah Aprilliani', 'Machine Learning', 'YOLOv8 · TFLite',
-        'assets/png/sofvi.png', Icons.psychology_outlined),
+        'assets/png/sofvi.jpg', Icons.psychology_outlined),
     _Member('Ikhwan Nashir', 'Backend Developer', 'Node.js · Express',
-        'assets/png/ikhwan.png', Icons.dns_outlined),
+        'assets/png/ikhwan.jpg', Icons.dns_outlined),
   ];
 
   @override
