@@ -601,3 +601,156 @@ class AppThousandsFormatter extends TextInputFormatter {
     );
   }
 }
+
+/// Confirmation bottom sheet: optional message, summary rows, note and a
+/// Batal / confirm button pair. Resolves to true only when confirmed.
+///
+/// The row whose label equals [emphasize] is shown larger in brand green
+/// (e.g. the amount).
+Future<bool> showAppConfirmSheet(
+  BuildContext context, {
+  required String title,
+  required String confirmLabel,
+  String? message,
+  List<(String, String)> rows = const [],
+  String? emphasize,
+  String? note,
+  Color confirmColor = AppColors.brandDark,
+}) async {
+  final ok = await showAppSheet<bool>(
+    context,
+    title: title,
+    builder: (ctx) => SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (message != null) ...[
+            Text(message,
+                style: AppText.body
+                    .copyWith(color: AppColors.ink.withValues(alpha: 0.6))),
+            const SizedBox(height: 16),
+          ],
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(rows[i].$1,
+                    style: AppText.body
+                        .copyWith(color: AppColors.ink.withValues(alpha: 0.6))),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    rows[i].$2,
+                    textAlign: TextAlign.right,
+                    style: (rows[i].$1 == emphasize
+                            ? AppText.title.copyWith(color: AppColors.brandDark)
+                            : AppText.body
+                                .copyWith(fontWeight: FontWeight.w700))
+                        .copyWith(fontFeatures: AppText.tabular),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (note != null) ...[
+            const SizedBox(height: 24),
+            AppInfoNote(message: note),
+          ],
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  style: appSecondaryButton(),
+                  child: const Text('Batal'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  style: appPrimaryButton(color: confirmColor),
+                  child: Text(confirmLabel,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+  return ok ?? false;
+}
+
+/// Tappable suggestion chip (quick amounts, note ideas).
+class AppPill extends StatelessWidget {
+  const AppPill({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.selected = false,
+    this.enabled = true,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool selected;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = !enabled
+        ? AppColors.ink.withValues(alpha: 0.3)
+        : selected
+            ? Colors.white
+            : AppColors.brandDark;
+    return Material(
+      color: selected ? AppColors.brandDark : AppColors.surface,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: selected
+              ? AppColors.brandDark
+              : enabled
+                  ? AppColors.brand.withValues(alpha: 0.4)
+                  : AppColors.ink.withValues(alpha: 0.08),
+        ),
+      ),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        customBorder: const StadiumBorder(),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label,
+                    style: AppText.caption.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: AppText.tabular)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bold section label above a card.
+class AppSectionLabel extends StatelessWidget {
+  const AppSectionLabel(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(text, style: AppText.body.copyWith(fontWeight: FontWeight.w700));
+}

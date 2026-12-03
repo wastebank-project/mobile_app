@@ -105,46 +105,15 @@ class _WasteListState extends State<WasteList> {
 
   Future<void> _delete(dynamic waste) async {
     final name = '${waste['name']}';
-    final confirmed = await showAppSheet<bool>(
+    final confirmed = await showAppConfirmSheet(
       context,
       title: 'Hapus $name?',
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Jenis ini tidak bisa dipilih lagi saat nasabah menabung. '
-              'Tindakan ini tidak bisa dibatalkan.',
-              style: AppText.body
-                  .copyWith(color: AppColors.ink.withValues(alpha: 0.6)),
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    style: appSecondaryButton(),
-                    child: const Text('Batal'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    style: appPrimaryButton(color: AppColors.errorDark),
-                    child: const Text('Hapus'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+      message: 'Jenis ini tidak bisa dipilih lagi saat nasabah menabung. '
+          'Tindakan ini tidak bisa dibatalkan.',
+      confirmLabel: 'Hapus',
+      confirmColor: AppColors.errorDark,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _deletingId = '${waste['id']}');
     String message;

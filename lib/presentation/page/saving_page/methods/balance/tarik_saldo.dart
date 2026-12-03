@@ -118,19 +118,20 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
     final note = _note.text.trim();
     final remaining = _balance - amount;
 
-    final ok = await showAppSheet<bool>(
+    final ok = await showAppConfirmSheet(
       context,
       title: 'Konfirmasi penarikan',
-      builder: (ctx) => _ConfirmSheet(
-        rows: [
-          ('Nasabah', name),
-          ('Jumlah', rupiahFormat.format(amount)),
-          if (_balanceKnown) ('Sisa saldo', rupiahFormat.format(remaining)),
-          ('Catatan', note),
-        ],
-      ),
+      confirmLabel: 'Ya, tarik',
+      emphasize: 'Jumlah',
+      rows: [
+        ('Nasabah', name),
+        ('Jumlah', rupiahFormat.format(amount)),
+        if (_balanceKnown) ('Sisa saldo', rupiahFormat.format(remaining)),
+        ('Catatan', note),
+      ],
+      note: 'Saldo nasabah langsung berkurang setelah dikonfirmasi.',
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
 
     setState(() => _submitting = true);
     try {
@@ -223,7 +224,7 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
         children: [
-          const _Label('Nasabah'),
+          const AppSectionLabel('Nasabah'),
           const SizedBox(height: 12),
           AppCard(
             borderColor: customerMissing ? AppColors.errorDark : null,
@@ -322,7 +323,7 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
             ),
           ],
           const SizedBox(height: 32),
-          const _Label('Jumlah penarikan'),
+          const AppSectionLabel('Jumlah penarikan'),
           const SizedBox(height: 12),
           AppCard(
             padding: const EdgeInsets.all(24),
@@ -362,7 +363,7 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
                   runSpacing: 8,
                   children: [
                     for (final a in _quickAmounts)
-                      _Pill(
+                      AppPill(
                         label: AppThousandsFormatter.format(a),
                         selected: _value == a,
                         enabled: _customer == null ||
@@ -371,7 +372,7 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
                         onTap: () => _setAmount(a),
                       ),
                     if (_balanceKnown && _balance > 0)
-                      _Pill(
+                      AppPill(
                         label: 'Semua saldo',
                         selected: _value == _balance.floor(),
                         onTap: () => _setAmount(_balance.floor()),
@@ -406,7 +407,7 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
             ),
           ),
           const SizedBox(height: 32),
-          const _Label('Catatan'),
+          const AppSectionLabel('Catatan'),
           const SizedBox(height: 12),
           AppCard(
             padding: const EdgeInsets.all(24),
@@ -434,7 +435,7 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
                   runSpacing: 8,
                   children: [
                     for (final idea in _noteIdeas)
-                      _Pill(
+                      AppPill(
                         label: idea,
                         selected: _note.text.trim() == idea,
                         onTap: () {
@@ -452,71 +453,6 @@ class _LiquidityCustomersState extends State<LiquidityCustomers> {
             AppErrorBanner(message: _error!),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _Label extends StatelessWidget {
-  const _Label(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) =>
-      Text(text, style: AppText.body.copyWith(fontWeight: FontWeight.w700));
-}
-
-/// Tappable suggestion chip (quick amounts, note ideas).
-class _Pill extends StatelessWidget {
-  const _Pill({
-    required this.label,
-    required this.onTap,
-    this.selected = false,
-    this.enabled = true,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool selected;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = !enabled
-        ? AppColors.ink.withValues(alpha: 0.3)
-        : selected
-            ? Colors.white
-            : AppColors.brandDark;
-    return Material(
-      color: selected ? AppColors.brandDark : AppColors.surface,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: selected
-              ? AppColors.brandDark
-              : enabled
-                  ? AppColors.brand.withValues(alpha: 0.4)
-                  : AppColors.ink.withValues(alpha: 0.08),
-        ),
-      ),
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        customBorder: const StadiumBorder(),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(label,
-                    style: AppText.caption.copyWith(
-                        color: fg,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: AppText.tabular)),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -618,73 +554,6 @@ class _CustomerSheetState extends State<_CustomerSheet> {
       trailing: name == widget.selected
           ? const Icon(Icons.check_circle_rounded, color: AppColors.brandDark)
           : null,
-    );
-  }
-}
-
-class _ConfirmSheet extends StatelessWidget {
-  const _ConfirmSheet({required this.rows});
-  final List<(String, String)> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0) const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(rows[i].$1,
-                    style: AppText.body
-                        .copyWith(color: AppColors.ink.withValues(alpha: 0.6))),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    rows[i].$2,
-                    textAlign: TextAlign.right,
-                    style: (rows[i].$1 == 'Jumlah'
-                            ? AppText.title.copyWith(color: AppColors.brandDark)
-                            : AppText.body
-                                .copyWith(fontWeight: FontWeight.w700))
-                        .copyWith(fontFeatures: AppText.tabular),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 24),
-          const AppInfoNote(
-            icon: Icons.info_outline_rounded,
-            message: 'Saldo nasabah langsung berkurang setelah dikonfirmasi.',
-          ),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  style: appSecondaryButton(),
-                  child: const Text('Batal'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  style: appPrimaryButton(),
-                  child: const Text('Ya, tarik'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

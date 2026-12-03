@@ -85,8 +85,11 @@ class _HomePageState extends State<HomePage> {
     return 'Selamat malam 👋';
   }
 
-  void _push(Widget page) {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  /// Opens [page]; with [reload], refreshes stock afterwards (deposits and
+  /// sales change it).
+  Future<void> _push(Widget page, {bool reload = false}) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (reload && mounted) _refresh();
   }
 
   @override
@@ -123,7 +126,8 @@ class _HomePageState extends State<HomePage> {
                     snapshot: snapshot,
                     onRetry: _refresh,
                     onOpen: () => _push(const WasteCharts()),
-                    onDeposit: () => _push(const SavingWasteScreen()),
+                    onDeposit: () =>
+                        _push(const SavingWasteScreen(), reload: true),
                   )),
                   const SizedBox(height: 32),
                   _padded(_sectionHeader(
@@ -204,7 +208,7 @@ class _HomePageState extends State<HomePage> {
             child: _QuickAction(
               icon: icon,
               label: label,
-              onTap: () => _push(page),
+              onTap: () => _push(page, reload: true),
             ),
           ),
       ],
