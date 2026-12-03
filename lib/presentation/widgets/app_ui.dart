@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:waste_app/presentation/theme/app_theme.dart';
 
 /// Shared building blocks for redesigned screens.
@@ -558,6 +559,45 @@ class AppInfoNote extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Groups digits with dots while typing rupiah amounts (50000 → 50.000).
+class AppThousandsFormatter extends TextInputFormatter {
+  const AppThousandsFormatter({this.maxDigits = 12});
+  final int maxDigits;
+
+  static final _group = NumberFormat('#,##0', 'id_ID');
+  static final _nonDigit = RegExp(r'\D');
+
+  /// Reads a formatted amount back as a number; null when empty.
+  static int? parse(String text) =>
+      int.tryParse(text.replaceAll(_nonDigit, ''));
+
+  /// Formats [value] the same way the field does.
+  static String format(num value) => _group.format(value);
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(_nonDigit, '');
+    if (digits.isEmpty) return TextEditingValue.empty;
+    if (digits.length > maxDigits) return oldValue;
+    final text = _group.format(int.parse(digits));
+
+    // Keep the caret in front of the same digit it was in front of.
+    final end = newValue.selection.end.clamp(0, newValue.text.length);
+    final digitsAfter =
+        newValue.text.substring(end).replaceAll(_nonDigit, '').length;
+    var pos = text.length;
+    for (var seen = 0; pos > 0 && seen < digitsAfter;) {
+      pos--;
+      if (!_nonDigit.hasMatch(text[pos])) seen++;
+    }
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: pos),
     );
   }
 }
